@@ -1,0 +1,81 @@
+name: mastodon-local
+
+services:
+  db:
+    image: postgres:14-alpine
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  app:
+    build:
+      context: ..
+      dockerfile: local/Dockerfile
+    init: true
+    command: [sh, -c, 'bin/setup && exec bin/dev']
+    environment:
+      RAILS_ENV: development
+      NODE_ENV: development
+      LOCAL_DOMAIN: localhost:3000
+      BIND: 0.0.0.0
+      WEB_CONCURRENCY: '0'
+      DB_HOST: db
+      DB_USER: postgres
+      DB_PASS: postgres
+      REDIS_HOST: redis
+      REMOTE_DEV: 'true'
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      HUSKY: '0'
+      YARN_INSTALL_STATE_PATH: /workspace/mastodon/node_modules/.yarn-install-state.gz
+    ports:
+      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:4000:4000'
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://127.0.0.1:3000/health && curl -fsS http://127.0.0.1:4000/api/v1/streaming/health
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5m
+    volumes:
+      - ..:/workspace/mastodon
+      - type: bind
+        source: ../../mastodon_command
+        target: /workspace/mastodon_command
+        read_only: true
+        bind:
+          create_host_path: false
+      - gems:/usr/local/bundle
+      - node-modules:/workspace/mastodon/node_modules
+      - streaming-node-modules:/workspace/mastodon/streaming/node_modules
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  gems:
+  node-modules:
+  streaming-node-modules:
